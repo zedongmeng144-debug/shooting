@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>射的ゲーム 完全版</title>
+<style>
+body {
+  margin: 0;
+  background: black;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100vh;
+  overflow: hidden;
+  flex-direction: column;
+  font-family: sans-serif;
+  color: white;
+}
+canvas { image-rendering: pixelated; touch-action: none; }
+#restartBtn {
+  display: none;
+  margin-top: 20px;
+  padding: 10px 20px;
+  font-size: 16px;
+  cursor: pointer;
+  border: none;
+  border-radius: 8px;
+  background: limegreen;
+  color: black;
+}
+</style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+<button id="restartBtn">リスタート</button>
+<script>
+const virtualWidth = 30, virtualHeight = 40;
+const canvas = document.getElementById('gameCanvas'), ctx = canvas.getContext('2d');
+const restartBtn = document.getElementById('restartBtn');
+let scale;
+function resizeCanvas(){
+  let winW = window.innerWidth, winH = window.innerHeight, ratio = virtualWidth/virtualHeight;
+  if(winW/winH>ratio){canvas.height=winH; canvas.width=winH*ratio;} 
+  else{canvas.width=winW; canvas.height=winW/ratio;}
+  scale = canvas.width/virtualWidth;
+}
+window.addEventListener('resize',resizeCanvas);
+resizeCanvas();
+
+// 画像
+const imgPlayer = new Image(); imgPlayer.src = "https://justtime.jp/up/images/item/1zbxqf0wr2hwnv83wb0lzlk6pokk23.jpg";
+
+// 的の画像を差し替え
+const targetImages = [
+  "https://cdn.wikiwiki.jp/to/w/713271/Seikin/::ref/Seikin_0.png.webp?rev=9858fe5f0d5e9c3a217353875f35c815&t=20250211090156",
+  "https://yt3.googleusercontent.com/ytc/AIdro_kr_s-F9NtVPP0-nReIyODIVxjl11iG16azXyc8jBFkPx8=s900-c-k-c0x00ffffff-no-rj",
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/2/2f/Colorful_target.png/480px-Colorful_target.png"
+].map(src=>{let img=new Image(); img.src=src; return img;});
+
+// アイテム画像
+const itemImages = [
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/f/fd/Power-up_icon.png/64px-Power-up_icon.png",
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Speed-up_icon.png/64px-Speed-up_icon.png",
+  "https://upload.wikimedia.org/wikipedia/commons/thumb/5/52/Double_icon.png/64px-Double_icon.png"
+].map(src=>{let img=new Image(); img.src=src; return img;});
+
+// ゲーム変数
+let player, recoil, bullets, targets, items, score, combo, stage, shootCooldown, fireRate, bulletSpeed, effects, stars, gameOver;
+let explosionEffects = [], screenFlash = {alpha:0}, comboFlash = {r:0,g:0,b:0,alpha:0};
+
+function initGame(){
+  player={x:virtualWidth/2-1.5,y:virtualHeight-4,width:3,height:1};
+  recoil=0; bullets=[]; targets=[]; items=[]; effects=[]; explosionEffects=[];
+  score=0; combo=0; stage=1; shootCooldown=0; fireRate=15; bulletSpeed=0.8; gameOver=false;
+  restartBtn.style.display='none';
+  stars = Array.from({length:50},()=>({x:Math.random()*virtualWidth, y:Math.random()*virtualHeight, size:Math.random()*0.5+0.2}));
+}
+initGame();
+
+// 背景描画
+function drawBackground(){
+  ctx.fillStyle='black'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='white';
+  for(let s of stars){ ctx.fillRect(s.x*scale,s.y*scale,s.size*scale,s.size*scale); s.y+=0.05; if(s.y>virtualHeight) s.y=0; }
+}
+
+// 的生成
+function spawnTarget(){
+  if(gameOver) return;
+  const types=[
+    {type:'normal',img:targetImages[0],score:10,speed:0.05},
+    {type:'rare',img:targetImages[1],score:50,speed:0.04},
+    {type:'bomb',img:targetImages[2],score:-30,speed:0.06}
+  ];
+  const choice = types[Math.floor(Math.random()*types.length)];
+  targets.push({x:Math.random()*(virtualWidth-3),y:-3,width:3,height:3,type:choice.type,img:choice.img,score:choice.score,speed:choice.speed});
+}
+setInterval(spawnTarget,800);
+
+// アイテム生成
+function spawnItem(x,y){
+  const types=['rapid','speed','double'];
+  const choice = types[Math.floor(Math.random()*types.length)];
+  items.push({x,y,type:choice,img:itemImages[types.indexOf(choice)],speed:0.03});
+}
+function triggerScreenFlash(){ screenFlash.alpha=0.7; }
+function applyItem(item){
+  effects.push({text:item.type.toUpperCase(),x:player.x,y:player.y-2,alpha:1});
+  triggerScreenFlash();
+  if(item.type==='rapid') fireRate=Math.max(5,fireRate-5);
+  if(item.type==='speed') bulletSpeed+=0.3;
+  if(item.type==='double') score*=2;
+  setTimeout(()=>{fireRate=15; bulletSpeed=0.8;},5000);
+}
+
+// プレイヤー描画
+function drawPlayer(){ const recoilOffset=recoil*2; ctx.drawImage(imgPlayer,player.x*scale,(player.y+recoilOffset)*scale,player.width*scale*1.5,player.height*scale*1.5); if(recoil>0) recoil-=0.1; }
+
+// 射撃
+function shoot(vx=0){ if(shootCooldown<=0 && !gameOver){ bullets.push({x:player.x+player.width/2-0.25,y:player.y-1,vx:vx,vy:-bulletSpeed}); recoil=1; shootCooldown=fireRate; } }
+
+// ジョイスティック操作
+const joystick = { x:6, y:virtualHeight-6, radius:3, touchId:null, offsetX:0 };
+canvas.addEventListener('touchstart', e => {
+  for (let t of e.touches) {
+    const vx = t.clientX/scale, vy = t.clientY/scale;
+    if(vx<virtualWidth/2 && vy>virtualHeight/2){ joystick.touchId=t.identifier; joystick.offsetX=vx-joystick.x; }
+    else shoot();
+  }
+});
+canvas.addEventListener('touchmove', e => {
+  for(let t of e.touches){
+    if(t.identifier===joystick.touchId){
+      const vx = t.clientX/scale; const dx=vx-joystick.offsetX;
+      player.x=dx; if(player.x<0) player.x=0; if(player.x+player.width>virtualWidth) player.x=virtualWidth-player.width;
+      e.preventDefault();
+    }
+  }
+});
+canvas.addEventListener('touchend', e => { for(let t of e.changedTouches){ if(t.identifier===joystick.touchId) joystick.touchId=null; } });
+function drawJoystick(){ if(joystick.touchId!==null){ ctx.globalAlpha=0.3; ctx.fillStyle='white'; ctx.beginPath(); ctx.arc(joystick.x*scale, joystick.y*scale, joystick.radius*scale,0,Math.PI*2); ctx.fill(); ctx.globalAlpha=1; } }
+
+// 爆発
+function addExplosion(x,y){ explosionEffects.push({ x, y, radius:0.5, alpha:1 }); }
+function drawExplosions(){ for(let e of explosionEffects){ ctx.globalAlpha=e.alpha; ctx.fillStyle=`rgba(255,165,0,${e.alpha})`; ctx.beginPath(); ctx.arc(e.x*scale,e.y*scale,e.radius*scale,0,Math.PI*2); ctx.fill(); e.radius+=0.1; e.alpha-=0.03; } explosionEffects = explosionEffects.filter(e=>e.alpha>0); ctx.globalAlpha=1; }
+
+// フラッシュ
+function drawScreenFlash(){ if(screenFlash.alpha>0){ ctx.fillStyle=`rgba(255,255,200,${screenFlash.alpha})`; ctx.fillRect(0,0,canvas.width,canvas.height); screenFlash.alpha-=0.03; } }
+
+// コンボ演出
+function updateComboFlash(){ if(combo>=5){ comboFlash.r=255; comboFlash.g=100; comboFlash.b=50; comboFlash.alpha=Math.min(0.5,combo/20); } else comboFlash.alpha*=0.9; }
+function drawComboFlash(){ if(comboFlash.alpha>0){ ctx.fillStyle=`rgba(${comboFlash.r},${comboFlash.g},${comboFlash.b},${comboFlash.alpha})`; ctx.fillRect(0,0,canvas.width,canvas.height); } }
+
+// ゲームループ
+function gameLoop(){
+  drawBackground(); drawPlayer();
+
+  bullets = bullets.filter(b=>b.y>-2&&b.x>-2&&b.x<virtualWidth+2);
+  for(let b of bullets){ b.y+=b.vy; b.x+=b.vx||0; ctx.fillStyle='yellow'; ctx.fillRect(b.x*scale,b.y*scale,0.5*scale,1*scale); }
+  if(shootCooldown>0) shootCooldown--;
+
+  targets = targets.filter(t=>t.y<virtualHeight); for(let t of targets){ t.y+=t.speed; ctx.drawImage(t.img,t.x*scale,t.y*scale,t.width*scale,t.height*scale); }
+  items = items.filter(i=>i.y<virtualHeight); for(let it of items){ it.y+=it.speed; ctx.drawImage
